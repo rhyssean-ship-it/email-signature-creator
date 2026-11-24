@@ -1248,10 +1248,11 @@ function withFont(d,html){
 
 function socIcons(socials,size=20,align){
   if(!socials.length) return '';
-  const cells=socials.map(s=>{
+  const cells=socials.map((s,i)=>{
     const href=urlHref(s.url);
+    const gap=align==='center'&&i===socials.length-1?0:4;
     const src=(imgMode==='host'&&socialHostUrl(s.platform))||icon(s.platform,size);
-    return `<td width="${size}" height="${size}" style="padding-right:4px;" valign="top"><a href="${esc(href)}" target="_blank" style="text-decoration:none;"><img src="${src}" width="${size}" height="${size}" border="0" alt="${esc(s.platform)}" style="display:block;width:${size}px;height:${size}px;"></a></td>`;
+    return `<td width="${size}" height="${size}" style="padding-right:${gap}px;" valign="top"><a href="${esc(href)}" target="_blank" style="text-decoration:none;"><img src="${src}" width="${size}" height="${size}" border="0" alt="${esc(s.platform)}" style="display:block;width:${size}px;height:${size}px;"></a></td>`;
   }).join('');
   return `<table role="presentation" cellpadding="0" cellspacing="0" border="0"${align?` align="${align}"`:''} style="border-collapse:collapse;mso-table-lspace:0pt;mso-table-rspace:0pt;"><tr valign="top">${cells}</tr></table>`;
 }
@@ -1325,6 +1326,7 @@ function bannerSlot(w,h=80,fs=13,text='Upload a banner image in Step 2',extra=''
 //   cell: style for each cell (font, size, colour)   link: style for the links
 //   pad: gap below each row (trim: none below the last)   align, after: extra cell style
 //   addr: cell style for the address instead of cell   icons: contact icon column (if d.showIcons)
+//   wrap: let long emails and web addresses wrap instead of running off a narrow screen (mobile)
 function stackedContacts(d,o){
   const items=[];
   d.phones.forEach(p=>items.push(['phone',`tel:${esc(telHref(p))}`,p]));
@@ -1334,8 +1336,9 @@ function stackedContacts(d,o){
   return items.map(([type,href,text],i)=>{
     const st=(type==='address'&&o.addr||o.cell)+(o.trim&&i===items.length-1?'':`padding-bottom:${o.pad}px;`)+(o.align?`text-align:${o.align};`:'')+(o.after||'');
     const icon=o.icons&&d.showIcons?`<td width="22" valign="middle" style="padding-right:6px;padding-bottom:${o.pad}px;">${contactIcon(type,d.icon_col,14)}</td>`:'';
+    const nw=o.wrap&&type!=='phone'?'word-break:break-word;">':'white-space:nowrap;" nowrap>';
     return href
-      ?`<tr>${icon}<td style="${st}white-space:nowrap;" nowrap><a href="${href}" style="${o.link}">${esc(text)}</a></td></tr>`
+      ?`<tr>${icon}<td style="${st}${nw}<a href="${href}" style="${o.link}">${esc(text)}</a></td></tr>`
       :`<tr>${icon}<td style="${st}">${esc(text)}</td></tr>`;
   });
 }
@@ -3061,7 +3064,7 @@ function genMob(d){
   const bannerLow=isBanner&&mobBannerBelow(d);
   const pad=bannerLow?'padding-top:12px;':'padding-bottom:12px;';
   const bannerTr=!isBanner?'':d.banner
-    ?`<tr><td style="${pad}text-align:center;">${bannerImg(d,tbw,bhv,'display:inline-block;')}</td></tr>`
+    ?`<tr><td style="${pad}text-align:center;">${bannerImg(d,tbw,bhv,'display:inline-block;','max-width:100%;height:auto;')}</td></tr>`
     :`<tr><td valign="middle" style="${pad}background:#e0e0e0;height:60px;text-align:center;vertical-align:middle;font-family:Arial,sans-serif;font-size:12px;color:#999;">Upload a banner image</td></tr>`;
   if(bannerTr&&!bannerLow) rows.push(bannerTr);
   if(d.logo) rows.push(`<tr><td style="padding-bottom:12px;text-align:center;">${logoImg(d,tw,lhv,'display:inline-block;')}</td></tr>`);
@@ -3069,7 +3072,7 @@ function genMob(d){
   if(d.title) rows.push(textRow(d,`font-size:13px;color:${d.sec};padding-bottom:2px;text-align:center;line-height:1.5;`,d.title));
   if(d.company) rows.push(textRow(d,`font-size:13px;font-weight:600;color:${d.txt};padding-bottom:9px;text-align:center;line-height:1.5;`,d.company));
   if((d.name||d.title||d.company)&&hasC) rows.push(`<tr><td style="border-top:1px solid ${d.line};padding-top:8px;font-size:0;line-height:0;">&nbsp;</td></tr>`);
-  rows.push(...stackedContacts(d,{cell:`${ff(d)}font-size:12px;color:${d.txt};`, link:`color:${d.txt};${ls}`, pad:4, align:'center', after:'line-height:1.7;'}));
+  rows.push(...stackedContacts(d,{cell:`${ff(d)}font-size:12px;color:${d.txt};`, link:`color:${d.txt};${ls}`, pad:4, align:'center', after:'line-height:1.7;', wrap:true}));
   if(soc) rows.push(`<tr><td style="padding-top:8px;text-align:center;">${soc}</td></tr>`);
   if(bannerTr&&bannerLow) rows.push(bannerTr);
   return `${TBL} width="100%" style="border-collapse:collapse;max-width:375px;">\n  ${rows.join('\n  ')}\n</table>`;
@@ -3089,7 +3092,7 @@ function mobBannerBelow(d){
 function disclaimerHtml(d,mobile){
   if(!d.disclaimer) return '';
   const text=esc(d.disclaimer).replace(/\n/g,'<br>');
-  const tw=mobile?'width="100%" style="border-collapse:collapse;max-width:375px;"':'width="600" style="border-collapse:collapse;"';
+  const tw=mobile?'width="100%" style="border-collapse:collapse;"':'width="600" style="border-collapse:collapse;"';
   return `\n<table role="presentation" cellpadding="0" cellspacing="0" border="0" ${tw}><tr><td style="padding-top:10px;border-top:1px solid ${d.line};font-family:Arial,sans-serif;font-size:10px;color:${d.disc};line-height:1.6;max-width:600px;">${text}</td></tr></table>`;
 }
 
@@ -3097,21 +3100,24 @@ function accreditationsHtml(d,mobile){
   const h=d.accH||40;
   const urls=d.accUrls||[];
   let cells='';
+  const badges=[];
   (d.accLogos||[]).forEach((src,i)=>{
     if(!src) return;
     // Hosted badges get a fixed width and a named alt, so the row holds its shape when images are blocked.
     const [nw,nh]=d.imgMode==='host'?hostWH(src):dataDims(src);
     const w=nw?Math.round(h*nw/nh):0;
     const img=w
-      ?`<img src="${src}" width="${w}" height="${h}" border="0" alt="${d.imgMode==='host'?esc(altFromUrl(src)):'Accreditation'}" style="display:inline-block;width:${w}px;height:${h}px;">`
-      :`<img src="${src}" height="${h}" border="0" alt="Accreditation" style="display:inline-block;height:${h}px;width:auto;">`;
+      ?`<img src="${src}" width="${w}" height="${h}" border="0" alt="${d.imgMode==='host'?esc(altFromUrl(src)):'Accreditation'}" style="display:inline-block;width:${w}px;height:${h}px;${mobile?'height:auto;max-width:100%;vertical-align:middle;':''}">`
+      :`<img src="${src}" height="${h}" border="0" alt="Accreditation" style="display:inline-block;height:${h}px;width:auto;${mobile?'max-width:100%;vertical-align:middle;':''}">`;
     const rawUrl=urls[i];
     const url=rawUrl?(urlHref(rawUrl)):null;
     const content=url?`<a href="${esc(url)}" target="_blank" style="text-decoration:none;">${img}</a>`:img;
     cells+=`<td style="padding-right:12px;vertical-align:middle;">${content}</td>`;
+    badges.push(`<span style="display:inline-block;padding:0 6px 8px;vertical-align:middle;">${content}</span>`);
   });
   if(!cells) return '';
-  return `\n<table role="presentation" cellpadding="0" cellspacing="0" border="0"${mobile?' align="center"':''} style="border-collapse:collapse;margin-top:10px;"><tr>${cells}</tr></table>`;
+  if(mobile) return `\n<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="border-collapse:collapse;margin-top:10px;"><tr><td align="center" style="text-align:center;font-size:0;line-height:0;">${badges.join('')}</td></tr></table>`;
+  return `\n<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse;margin-top:10px;"><tr>${cells}</tr></table>`;
 }
 
 function applyImageLinks(html,d){
@@ -3131,7 +3137,7 @@ function buildSigs(d){
   const disc=disclaimerHtml(d), acc=accreditationsHtml(d);
   return{
     dh:withFont(d,fixMsoTables(applyImageLinks(genDesk(d),d)+acc+disc)),
-    mh:withFont(d,fixMsoTables(applyImageLinks(genMob(d),d)+accreditationsHtml(d,true)+disclaimerHtml(d,true)))
+    mh:withFont(d,fixMsoTables(`${TBL} width="100%" style="border-collapse:collapse;max-width:375px;"><tr><td>\n${applyImageLinks(genMob(d),d)+accreditationsHtml(d,true)+disclaimerHtml(d,true)}\n</td></tr></table>`))
   };
 }
 
