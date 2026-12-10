@@ -188,6 +188,13 @@ textarea.field-ta::placeholder{color:#7a92a8}
 .img-mode-row input{accent-color:#00aeef;cursor:pointer;}
 .img-mode-hint{font-size:11px;color:#6b8090;}
 .host-fld{display:none;width:100%;box-sizing:border-box;margin-bottom:8px;}
+.split-box{margin-top:12px;padding-top:10px;border-top:1px dashed #dde4ec;}
+.split-toggle{display:flex;gap:6px;align-items:flex-start;font-size:11px;font-weight:600;color:#3a5268;cursor:pointer;line-height:1.4;}
+.split-prev{position:relative;display:inline-block;max-width:100%;margin-top:8px;}
+.split-prev img{display:block;max-width:100%;max-height:60px;border:1px solid #edf1f5;border-radius:4px;}
+#splitMark{position:absolute;top:0;bottom:0;border:2px solid #1179A3;background:rgba(17,121,163,.2);box-sizing:border-box;border-radius:3px;pointer-events:none;}
+.split-hint{font-size:10px;color:#6b8090;line-height:1.5;margin-top:8px;}
+.split-hint code{font-size:10px;}
 .host-ok{font-size:12px;color:#1f7a3a;}
 .host-wait{font-size:12px;color:#6b8090;}
 /* Colour cards */
@@ -435,6 +442,32 @@ textarea.field-ta::placeholder{color:#7a92a8}
           <div class="fgrp" style="margin-top:8px;">
             <label style="font-size:10px;color:#6b8090;">Hyperlink URL <span style="font-weight:400;">(optional)</span></label>
             <input type="url" id="bannerUrl" placeholder="https://example.com" oninput="dp()" style="margin-top:3px;">
+          </div>
+          <div class="split-box">
+            <label class="split-toggle"><input type="checkbox" id="splitOn" onchange="syncSplitUI();dp()"> Give part of the banner its own link <span style="font-weight:400;color:#6b8090;">(e.g. a "Review us on Google" button)</span></label>
+            <div id="splitPanel" style="display:none;">
+              <div class="split-prev"><img id="splitThumb" src="" alt=""><div id="splitMark"></div></div>
+              <div class="slider-row" style="margin-top:8px;">
+                <label style="min-width:72px;">Area starts</label>
+                <input type="range" id="splitFrom" min="0" max="99" value="63" oninput="splitSync('from')">
+                <span class="slider-val" id="splitFromVal">63%</span>
+              </div>
+              <div class="slider-row">
+                <label style="min-width:72px;">Area ends</label>
+                <input type="range" id="splitTo" min="1" max="100" value="100" oninput="splitSync('to')">
+                <span class="slider-val" id="splitToVal">100%</span>
+              </div>
+              <div class="fgrp" style="margin-top:6px;">
+                <label style="font-size:10px;color:#6b8090;">Link for the highlighted area</label>
+                <input type="url" id="splitUrl" placeholder="https://g.page/r/…/review" oninput="dp()" style="margin-top:3px;">
+              </div>
+              <div class="fgrp" style="margin-top:6px;">
+                <label style="font-size:10px;color:#6b8090;">Label <span style="font-weight:400;">(shown if images are blocked)</span></label>
+                <input type="text" id="splitAlt" placeholder="Review us on Google" oninput="dp()" style="margin-top:3px;">
+              </div>
+              <div class="split-hint">The banner is sent as side-by-side pieces, so only the highlighted area uses this link. The Hyperlink URL above, if set, links the rest.</div>
+              <div class="host-fld split-hint" id="splitHostHint"></div>
+            </div>
           </div>
         </div>
       </div>
@@ -847,6 +880,9 @@ function updSizeInfo(dh,mh,uh){
 // render still waiting on the typing debounce first.
 async function exportSettled(){
   if(renderPending){clearTimeout(prevTimer);render();}
+  // A split banner still being cut renders whole for a moment; wait for its pieces and render again
+  const cutting=Object.values(sliceJobs).filter(j=>!j.done);
+  if(cutting.length){await Promise.all(cutting.map(j=>j.p));clearTimeout(prevTimer);render();}
   let p;
   do{p=exportReady;await p;}while(p!==exportReady);
 }
@@ -968,6 +1004,126 @@ function bWClamp(){
   dp();
 }
 
+// ── SPLIT BANNER (a separately linked area) ──────────────
+// An image carries one link and email clients don't support image maps, so a linked area of the
+// banner (e.g. a "Review us on Google" button) is cut out as its own image. The banner is sent as
+// up to three side-by-side pieces in a table: left (piece 1), linked area (2), right (3).
+// Embed mode cuts the pieces in the browser; Host mode links <banner name>-1/-2/-3 from the folder.
+function splitState(){
+  return{on:!!el('splitOn')?.checked,from:parseInt(el('splitFrom')?.value)||0,to:parseInt(el('splitTo')?.value)||100,
+    url:el('splitUrl')?.value.trim()||'',alt:el('splitAlt')?.value.trim()||''};
+}
+function applySplitState(s){
+  s=s&&typeof s==='object'?s:{};
+  el('splitOn').checked=!!s.on;
+  el('splitFrom').value=Number.isFinite(+s.from)&&s.from!==''&&s.from!=null?s.from:63;
+  el('splitTo').value=Number.isFinite(+s.to)&&s.to!==''&&s.to!=null?s.to:100;
+  el('splitUrl').value=typeof s.url==='string'?s.url:'';
+  el('splitAlt').value=typeof s.alt==='string'?s.alt:'';
+  syncSplitUI();
+}
+// Keeps the two ends at least 1% apart, moving the other end rather than refusing the drag.
+function splitSync(which){
+  const f=el('splitFrom'), t=el('splitTo');
+  if(+t.value<=+f.value){ if(which==='from') t.value=Math.min(100,+f.value+1); else f.value=Math.max(0,+t.value-1); }
+  syncSplitUI();dp();
+}
+function syncSplitUI(){
+  const on=el('splitOn').checked;
+  el('splitPanel').style.display=on?'block':'none';
+  el('splitFromVal').textContent=el('splitFrom').value+'%';
+  el('splitToVal').textContent=el('splitTo').value+'%';
+  const m=el('splitMark');
+  m.style.left=el('splitFrom').value+'%';
+  m.style.width=(el('splitTo').value-el('splitFrom').value)+'%';
+  const src=imgMode==='host'?hostUrl(el('hostBanner').value):bannerDataUrl;
+  if(el('splitThumb').getAttribute('src')!==(src||'')) el('splitThumb').src=src||'';
+  const hint=el('splitHostHint');
+  if(hint){
+    const names=hostPieceNames(gdSplitCuts());
+    hint.innerHTML=names.length
+      ?'Upload these pieces to your image folder: '+names.map(n=>'<code>'+esc(n)+'</code>').join(', ')+'. <button class="btn-sm" type="button" onclick="downloadBannerPieces()">Make the pieces</button>'
+      :'';
+  }
+}
+// [from,to] as fractions, or null when the banner isn't split (off, no banner, or the whole width)
+function splitCuts(s,hasBanner){
+  if(!s||!s.on||!hasBanner) return null;
+  const f=Math.max(0,Math.min(99,parseInt(s.from)||0)), t=Math.max(1,Math.min(100,parseInt(s.to)||100));
+  if(t<=f||(f===0&&t===100)) return null;
+  return[f/100,t/100];
+}
+function gdSplitCuts(){return splitCuts(splitState(),!!(imgMode==='host'?el('hostBanner').value.trim():bannerDataUrl));}
+// Which pieces exist (1 left, 2 linked, 3 right) for the given cuts
+function pieceIdx(cuts){return cuts?[1,2,3].filter(i=>i===2||(i===1?cuts[0]>0:cuts[1]<1)):[];}
+// Host file names: "planet-banner.png" -> "planet-banner-1.png" etc., numbered by position
+function hostPieceName(v,i){
+  const m=String(v||'').trim().match(/^(.*?)(\.[a-z0-9]+)?((?:[?#].*)?)$/i);
+  return m&&m[1]?m[1]+'-'+i+(m[2]||'.png')+m[3]:'';
+}
+function hostPieceNames(cuts){
+  if(imgMode!=='host') return [];
+  const v=el('hostBanner').value;
+  return pieceIdx(cuts).map(i=>hostPieceName(v,i).split('/').pop());
+}
+// Embed mode: cut pieces cached per source and cut points; a cut in progress re-renders when done.
+const sliceJobs={};
+function cutPieces(src,cuts,cb,type){
+  const img=new Image();
+  img.onload=()=>{
+    const nw=img.naturalWidth, nh=img.naturalHeight, xs=[0,Math.round(nw*cuts[0]),Math.round(nw*cuts[1]),nw];
+    type=type||(/^data:image\/jpe?g/i.test(src)?'image/jpeg':'image/png');
+    const out={};
+    try{
+      [1,2,3].forEach(i=>{
+        const pw=xs[i]-xs[i-1]; if(pw<=0) return;
+        const c=document.createElement('canvas'); c.width=pw; c.height=nh;
+        c.getContext('2d').drawImage(img,xs[i-1],0,pw,nh,0,0,pw,nh);
+        out[i]=c.toDataURL(type,0.92);
+      });
+      cb(out);
+    }catch(e){cb(null);}
+  };
+  img.onerror=()=>cb(null);
+  img.src=src;
+}
+function embedPieces(src,cuts){
+  const k=src.length+':'+src.slice(-64)+'|'+cuts.join(',');
+  let j=sliceJobs[k];
+  if(!j){
+    // Only the newest banner/cut points are kept, so old pieces don't pile up in memory
+    Object.keys(sliceJobs).forEach(o=>delete sliceJobs[o]);
+    j=sliceJobs[k]={done:false,out:null};
+    j.p=new Promise(res=>cutPieces(src,cuts,out=>{j.out=out;j.done=true;res();dp();}));
+  }
+  return j.done?j.out:null;
+}
+// Piece sources by position {1,2,3}, or null when the banner should go out whole for now
+function bannerPieces(d,cuts){
+  if(d.imgMode==='host'){
+    const v=el('hostBanner').value, out={};
+    pieceIdx(cuts).forEach(i=>{out[i]=hostUrl(hostPieceName(v,i));});
+    return Object.values(out).every(Boolean)?out:null;
+  }
+  return embedPieces(d.banner,cuts);
+}
+// Host mode: the image server doesn't allow the browser to read hosted images, so the
+// pieces are cut from the original file, picked here, and downloaded for uploading.
+function downloadBannerPieces(){
+  const cuts=gdSplitCuts(); if(!cuts) return;
+  const go=(src,name)=>cutPieces(src,cuts,out=>{
+    if(!out){alert('That image could not be cut into pieces.');return;}
+    pieceIdx(cuts).forEach((i,n)=>setTimeout(()=>{
+      const a=document.createElement('a');a.href=out[i];a.download=hostPieceName(name,i).split('/').pop();
+      document.body.appendChild(a);a.click();a.remove();
+    },n*400));
+  },/\.jpe?g$/i.test(name)?'image/jpeg':'image/png');
+  const name=el('hostBanner').value.split(/[?#]/)[0].split('/').pop()||'banner.png';
+  const inp=document.createElement('input');inp.type='file';inp.accept='image/*';
+  inp.onchange=()=>{const f=inp.files[0];if(!f)return;const r=new FileReader();r.onload=e=>go(e.target.result,name);r.readAsDataURL(f);};
+  inp.click();
+}
+
 // ── ACCREDITATION LOGOS ───────────────────────────────────
 function handleAccLogo(i,input){const f=input.files[0];if(f)loadAccLogoFile(i,f);}
 function loadAccLogoFile(i,file){
@@ -1078,6 +1234,8 @@ function renderHostStatus(d){
     if(u){el('accThumb'+i).src=u;items.push(['Accreditation '+(i+1),u]);}
   });
   d.socials.forEach(s=>{const u=socialHostUrl(s.platform);if(u)items.push([s.platform+' icon',u]);});
+  const pcs=splitCuts(d.split,!!d.banner)&&bannerPieces(d,splitCuts(d.split,true));
+  if(pcs) Object.entries(pcs).forEach(([i,u])=>items.push(['Banner piece '+i,u]));
   // Contact icons are only looked up when shown, and fall back to embedded ones if missing
   const used=d.showIcons?Object.keys(CONTACT_TYPES).filter(t=>t==='phone'?d.phones.length:d[t]):[];
   const iconStates=used.map(t=>[CONTACT_TYPES[t]+' contact icon',contactHostUrl(t),probe(contactHostUrl(t))]).filter(x=>x[1]);
@@ -1179,6 +1337,7 @@ function gd(){
     disclaimer:document.getElementById('f_disclaimer').value.trim(),
     logoUrl:document.getElementById('logoUrl')?.value.trim()||'',
     bannerUrl:document.getElementById('bannerUrl')?.value.trim()||'',
+    split:splitState(),
     accLogos:host?[0,1,2,3].map(i=>hostUrl(el('hostAcc'+i).value)||null):accLogos.slice(),
     accUrls:[0,1,2,3].map(i=>document.getElementById('accUrl'+i)?.value.trim()||''),
     accH:parseInt(document.getElementById('accH')?.value)||40,
@@ -1203,6 +1362,7 @@ function render(){
   }
   warnEl.innerHTML=warn;
   if(imgMode==='host') renderHostStatus(d);
+  syncSplitUI();
   const pbr=el('presetBatchRow');if(pbr)pbr.style.display=batchRows.length?'flex':'none';
   const disabled=!!warn;
   exportBlocked=disabled;
@@ -1309,7 +1469,26 @@ function textRow(d,style,text){return `<tr><td style="${ff(d)}${style}">${esc(te
 function logoImg(d,w,h,pre='display:block;',post=''){return `<img src="${d.logo}" width="${w}" height="${h}" border="0" alt="${esc(d.company)} logo" style="${pre}width:${w}px;height:${h}px;${post}">`;}
 // The logo inside a fixed-width table, so Outlook can't squeeze it
 function logoBox(d,w,h){return `${TBL} width="${w}" style="border-collapse:collapse;"><tr><td width="${w}">${logoImg(d,w,h)}</td></tr></table>`;}
-function bannerImg(d,w,h,pre='display:block;',post=''){return `<img src="${d.banner}" width="${w}" height="${h}" border="0" alt="Banner" style="${pre}width:${w}px;height:${h}px;${post}">`;}
+function bannerImg(d,w,h,pre='display:block;',post=''){
+  const cuts=splitCuts(d.split,!!d.banner), pcs=cuts&&bannerPieces(d,cuts);
+  if(!pcs) return `<img src="${d.banner}" width="${w}" height="${h}" border="0" alt="Banner" style="${pre}width:${w}px;height:${h}px;${post}">`;
+  return splitBannerTable(d,w,h,cuts,pcs,/margin:0 auto|inline-block/.test(pre),/max-width/.test(post));
+}
+// The split banner: pieces side by side in fixed-width cells (Outlook), or in percentage cells
+// that shrink with the screen (mobile). Only piece 2 gets the area's link; pieces 1 and 3 keep
+// alt="Banner" so the banner's own Hyperlink URL still applies to them.
+function splitBannerTable(d,w,h,cuts,pcs,centre,fluid){
+  const xs=[0,Math.round(w*cuts[0]),Math.round(w*cuts[1]),w];
+  const label=(d.split.alt&&d.split.alt!=='Banner')?d.split.alt:'Banner link';
+  const cells=[1,2,3].filter(i=>pcs[i]&&xs[i]>xs[i-1]).map(i=>{
+    const pw=xs[i]-xs[i-1], pct=+(pw/w*100).toFixed(2);
+    const img=`<img src="${pcs[i]}" width="${pw}" height="${h}" border="0" alt="${i===2?esc(label):'Banner'}" style="display:block;${fluid?'width:100%;height:auto;max-width:100%;':`width:${pw}px;height:${h}px;`}">`;
+    const body=i===2&&d.split.url?`<a href="${esc(urlHref(d.split.url))}" target="_blank" style="text-decoration:none;">${img}</a>`:img;
+    return `<td width="${fluid?pct+'%':pw}" valign="top" style="${fluid?`width:${pct}%;`:`width:${pw}px;`}padding:0;font-size:0;line-height:0;">${body}</td>`;
+  }).join('');
+  const tw=fluid?`width="100%" style="border-collapse:collapse;max-width:${w}px;${centre?'margin:0 auto;':''}"`:`width="${w}" style="border-collapse:collapse;width:${w}px;${centre?'margin:0 auto;':''}"`;
+  return `${TBL}${centre?' align="center"':''} ${tw}><tr>${cells}</tr></table>`;
+}
 // A horizontal row of cells, e.g. contactCells()
 function cellsTable(cells,attrs=''){return `${TBL}${attrs}><tr>${cells}</tr></table>`;}
 
@@ -2909,6 +3088,21 @@ registerTemplate({id:'lb-accent-bar', name:'Accent Bar', group:'both', render:tm
       d(`left:15px;top:34px;width:34px;height:5px;background:${L};border-radius:1px`)+
       d(`left:5px;right:5px;bottom:5px;height:16px;background:${A};border-radius:2px;opacity:.85`)});
 
+// ── LB 14b: Planet Logistics ─────────────────────────────
+// Made for Planet Logistics: the Accent Bar layout (orange bar, logo over the details, accreditation
+// banner underneath). Their banner ends in a "Review us on Google" button, which gets its own link
+// through "Give part of the banner its own link" in Step 2 (area 63%–100% fits their banner).
+function tmplPlanetLogistics(d){return tmplLbAccentBar(d);}
+registerTemplate({id:'planet-logistics', name:'Planet Logistics', group:'both', render:tmplPlanetLogistics,
+  thumb:({d,A,N,L,D,T})=>
+      d(`left:5px;top:5px;width:3px;height:38px;background:${A}`)+
+      d(`left:15px;top:5px;width:26px;height:6px;background:${N};border-radius:1px`)+
+      d(`left:15px;top:16px;width:46px;height:6px;background:${A};border-radius:1px`)+
+      d(`left:15px;top:26px;width:34px;height:4px;background:${L};border-radius:1px`)+
+      d(`left:15px;top:35px;width:60px;height:3px;background:${T};border-radius:1px`)+
+      d(`left:5px;right:5px;bottom:5px;height:16px;background:${D};border-radius:2px`)+
+      d(`right:9px;bottom:8px;width:30px;height:10px;background:${A};border-radius:5px`)});
+
 // ── LB 15: Monogram ───────────────────────────────────────
 function tmplLbMonogram(d){
   const lw=Math.min(d.logoW,100);
@@ -3631,6 +3825,7 @@ function captureState(){
     showIcons:el('f_showIcons')?.checked||false,
     logoUrl:el('logoUrl')?.value||'',bannerUrl:el('bannerUrl')?.value||'',
     accLogos:accLogos.slice(),accUrls:[0,1,2,3].map(i=>el('accUrl'+i)?.value||''),accH:parseInt(el('accH')?.value)||40,
+    split:splitState(),
     ...hostState()
   };
 }
@@ -3716,6 +3911,7 @@ function applyState(state){
     if(state.accH!=null){const ah=el('accH');if(ah){ah.value=state.accH;const v=document.getElementById('accHVal');if(v)v.textContent=state.accH+'px';}}
   }
   applyHostState(state);
+  applySplitState(state.split);
   render();
   suppressHistory=wasSuppressed;
   updBadges();
@@ -3826,7 +4022,7 @@ function savePreset(){
     // Styling
     font:d.font,
     pri:d.pri,acc:d.acc,acc2:d.acc2,sec:d.sec,txt:d.txt,line:d.line,disc:d.disc,icon_col:d.icon_col,
-    logoUrl:d.logoUrl,bannerUrl:d.bannerUrl,
+    logoUrl:d.logoUrl,bannerUrl:d.bannerUrl,split:d.split,
     accLogos:accLogos.slice(),accUrls:d.accUrls,accH:d.accH,
     // Embed or host, and the hosted image locations
     ...hostState(),
@@ -3934,6 +4130,7 @@ function applyPreset(preset){
   // Template
   if(preset.template) selTmpl(preset.template);
   applyHostState(preset);
+  applySplitState(preset.split);
   dp();
 }
 
@@ -4047,6 +4244,8 @@ function normaliseImportedPreset(p,existingNames){
   ['pri','acc','acc2','sec','txt','line','disc','icon_col'].forEach(k=>{if(!/^#[0-9a-f]{6}$/i.test(str(out[k]))) delete out[k];});
   if(!/^[a-z0-9-]{1,40}$/.test(str(out.template))) delete out.template;
   ['font','logoUrl','bannerUrl'].forEach(k=>{out[k]=str(out[k]).slice(0,500);});
+  const sp=out.split&&typeof out.split==='object'?out.split:{};
+  out.split={on:!!sp.on,from:sp.from==null?63:Math.max(0,Math.min(99,parseInt(sp.from)||0)),to:Math.max(1,Math.min(100,parseInt(sp.to)||100)),url:str(sp.url).slice(0,500),alt:str(sp.alt).slice(0,120)};
   out.accUrls=[0,1,2,3].map(i=>str(arr(out.accUrls)[i]).slice(0,500));
   ['logoW','bannerW','accH'].forEach(k=>{const n=parseInt(out[k]);if(n>0)out[k]=n;else delete out[k];});
   if(out.userDetails&&typeof out.userDetails==='object'){
@@ -4144,6 +4343,7 @@ function resetAll(){
   const ff=el('f_font');if(ff){const o=[...ff.options].find(o=>o.defaultSelected)||ff.options[0];ff.value=o.value;}
   const si=el('f_showIcons');if(si)si.checked=si.defaultChecked;
   applyHostState({});
+  applySplitState({});
   if(batchRows.length) clearBatch();
   addPhone();
   selTmpl('classic-left');
